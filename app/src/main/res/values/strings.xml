@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">PTCtweaknote9</string>
+    <string name="tile_dimmer">Lớp phủ đen</string>
+    <string name="tile_guard">Khóa sáng Note9</string>
+</resources>
