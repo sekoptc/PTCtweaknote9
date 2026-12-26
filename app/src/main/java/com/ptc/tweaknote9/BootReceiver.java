@@ -3,10 +3,9 @@ package com.ptc.tweaknote9;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.provider.Settings;
 
 /**
- * Re-applies active Exynos 9810 / One UI 8.0 profile and restarts enabled screen guards on boot.
+ * Re-applies active Exynos 9810 / One UI 8.0 profile & enabled tweaks automatically on reboot.
  */
 public class BootReceiver extends BroadcastReceiver {
 
@@ -18,7 +17,6 @@ public class BootReceiver extends BroadcastReceiver {
                 && !Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)) {
             return;
         }
-
         final Context appCtx = context.getApplicationContext();
         final BackupManager backup = new BackupManager(appCtx);
         if (!backup.isApplyOnBoot()) return;
@@ -27,24 +25,17 @@ public class BootReceiver extends BroadcastReceiver {
         final PendingResult pr = goAsync();
         new Thread(() -> {
             try {
-                Thread.sleep(6000L);
-                if (RootShell.checkRoot(true)) {
-                    String profile = backup.getActiveProfile();
-                    if (!"none".equals(profile)) {
-                        TweakEngine.applyProfile(appCtx, backup, profile);
+                Thread.sleep(7000L);
+                if (ShellBridge.checkRoot(true) || ShellBridge.isShizukuGranted()) {
+                    String prof = backup.getActiveProfile();
+                    if (!TweakEngine.PROFILE_NONE.equals(prof)) {
+                        TweakEngine.applyProfile(appCtx, backup, prof);
                     }
-                    // Also re-apply any individual toggles saved
-                    for (TweakEngine.TweakItem item : TweakEngine.getAllTweaks()) {
-                        if (backup.isTweakEnabled(item.id)) {
-                            TweakEngine.applySingle(appCtx, backup, item.id, true);
+                    for (TweakEngine.TweakItem t : TweakEngine.getAllTweaks()) {
+                        if (backup.isTweakEnabled(t.id)) {
+                            TweakEngine.applySingle(backup, t.id, true);
                         }
                     }
-                }
-                if (backup.isGuardEnabled()) {
-                    BrightnessGuardService.start(appCtx);
-                }
-                if (backup.isDimmerEnabled() && Settings.canDrawOverlays(appCtx)) {
-                    DimmerOverlayService.start(appCtx);
                 }
             } catch (Throwable ignored) {
             } finally {

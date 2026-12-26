@@ -1,6 +1,5 @@
 package com.ptc.tweaknote9;
 
-import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
@@ -8,17 +7,14 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -27,61 +23,100 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import rikka.shizuku.Shizuku;
+
 /**
- * PTCtweaknote9 — Tailored optimizer for Samsung Galaxy Note9 (SM-N960N / crownlte, Exynos 9810),
- * DuhanROM V5.3 (One UI 8.0 / Android 16), DS-ACK 4.9.337 kernel + KernelSU Next 3.4.2.
+ * PTCtweaknote9 v2.0.0 — Cosmic AMOLED edition for Galaxy Note9 (SM-N960N / crownlte, Exynos 9810),
+ * DuhanROM V5.3 (One UI 8.0 / Android 16), DS-ACK 4.9.337 (schedutil, 8GB zRAM, TCP westwood),
+ * dual Root (KernelSU Next) + Shizuku backend.
  */
 public class MainActivity extends Activity {
 
+    private static final int SHIZUKU_REQ_CODE = 2001;
+
     private BackupManager backup;
-    private Handler uiHandler;
+    private Handler ui;
     private int currentTab = 0;
 
+    private FrameLayout rootHost;
     private FrameLayout contentHost;
     private LinearLayout navBar;
-    private TextView rootBadge;
+    private TextView authBadge;
     private TextView langBtn;
+    private Runnable ticker;
+    private boolean promptedAuth = false;
 
-    private Runnable statsTicker;
+    private final Shizuku.OnBinderReceivedListener binderListener = () -> {
+        ShellBridge.setShizukuBinderAlive(true);
+        ui.post(this::updateAuthBadge);
+    };
+
+    private final Shizuku.OnBinderDeadListener deadListener = () -> {
+        ShellBridge.setShizukuBinderAlive(false);
+        ui.post(this::updateAuthBadge);
+    };
+
+    private final Shizuku.OnRequestPermissionResultListener permListener = (requestCode, grantResult) -> {
+        if (requestCode == SHIZUKU_REQ_CODE) {
+            boolean ok = (grantResult == PackageManager.PERMISSION_GRANTED);
+            ui.post(() -> {
+                updateAuthBadge();
+                toast(ok
+                        ? Lang.t("🔗 Đã kết nối Shizuku thành công!", "🔗 Shizuku connected!")
+                        : Lang.t("Bạn đã từ chối quyền Shizuku.", "Shizuku permission denied."));
+                if (ok) new Thread(() -> {
+                    KernelProbe.probe(true);
+                    ui.post(this::refreshCurrentTab);
+                }).start();
+            });
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         backup = new BackupManager(this);
         Lang.set(backup.getLanguage());
-        uiHandler = new Handler(Looper.getMainLooper());
+        ui = new Handler(Looper.getMainLooper());
 
-        requestNotifPermissionIfNeeded();
-        buildRootUi();
-        checkRootAsync();
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderListener);
+            Shizuku.addBinderDeadListener(deadListener);
+            Shizuku.addRequestPermissionResultListener(permListener);
+        } catch (Throwable ignored) {}
+
+        buildUi();
         switchTab(0);
-    }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        refreshCurrentTab();
+        // Smooth animated intro splash overlay
+        SplashView splash = new SplashView(this, () -> {
+            if (rootHost.getChildCount() > 1) {
+                rootHost.removeViewAt(rootHost.getChildCount() - 1);
+            }
+            checkAuthAsync(true);
+        });
+        rootHost.addView(splash, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     @Override
     protected void onDestroy() {
         stopTicker();
+        try {
+            Shizuku.removeBinderReceivedListener(binderListener);
+            Shizuku.removeBinderDeadListener(deadListener);
+            Shizuku.removeRequestPermissionResultListener(permListener);
+        } catch (Throwable ignored) {}
         super.onDestroy();
     }
 
-    private void requestNotifPermissionIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                    != PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 101);
-            }
-        }
-    }
+    private void buildUi() {
+        rootHost = new FrameLayout(this);
+        rootHost.setBackgroundColor(UiHelper.BG);
 
-    private void buildRootUi() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(UiHelper.BG_BLACK);
+        LinearLayout mainCol = new LinearLayout(this);
+        mainCol.setOrientation(LinearLayout.VERTICAL);
+        mainCol.setBackgroundColor(UiHelper.BG);
 
         // Header
         LinearLayout header = new LinearLayout(this);
@@ -95,186 +130,258 @@ public class MainActivity extends Activity {
         titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView appTitle = new TextView(this);
-        appTitle.setText("PTCtweaknote9");
-        appTitle.setTextSize(22f);
+        appTitle.setText("⚡ PTCtweaknote9");
+        appTitle.setTextSize(21f);
         appTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        appTitle.setTextColor(UiHelper.TEXT_PRIMARY);
+        appTitle.setTextColor(UiHelper.TEXT_MAIN);
         titleCol.addView(appTitle);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Note9 Exynos 9810 • One UI 8.0 • KSU");
-        subtitle.setTextSize(12f);
-        subtitle.setTextColor(UiHelper.TEXT_SECONDARY);
-        titleCol.addView(subtitle);
-
+        TextView sub = new TextView(this);
+        sub.setText("Exynos 9810 • One UI 8.0 • v2.0");
+        sub.setTextSize(11.5f);
+        sub.setTextColor(UiHelper.CYAN);
+        titleCol.addView(sub);
         header.addView(titleCol);
 
-        // Language chip
-        langBtn = UiHelper.makeBadge(this, Lang.isEn() ? "EN" : "VI", UiHelper.ACCENT_BLUE);
-        LinearLayout.LayoutParams langLp = new LinearLayout.LayoutParams(
+        langBtn = UiHelper.makeBadge(this, Lang.isEn() ? "EN" : "VI", UiHelper.VIOLET);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        langLp.rightMargin = UiHelper.dp(this, 8);
-        langBtn.setLayoutParams(langLp);
+        lp.rightMargin = UiHelper.dp(this, 8);
+        langBtn.setLayoutParams(lp);
         langBtn.setOnClickListener(v -> {
             String next = Lang.isEn() ? "vi" : "en";
             backup.setLanguage(next);
             Lang.set(next);
             langBtn.setText(Lang.isEn() ? "EN" : "VI");
-            rebuildNavBar();
+            rebuildNav();
             refreshCurrentTab();
         });
         header.addView(langBtn);
 
-        // Root status chip
-        rootBadge = UiHelper.makeBadge(this, "...", UiHelper.ACCENT_AMBER);
-        rootBadge.setOnClickListener(v -> checkRootAsync());
-        header.addView(rootBadge);
+        authBadge = UiHelper.makeBadge(this, "⏳ ...", UiHelper.AMBER);
+        authBadge.setOnClickListener(v -> showPermissionDialog());
+        header.addView(authBadge);
 
-        root.addView(header);
+        mainCol.addView(header);
 
-        // Content container
         contentHost = new FrameLayout(this);
         contentHost.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(contentHost);
+        mainCol.addView(contentHost);
 
-        // Bottom Navigation
         navBar = new LinearLayout(this);
         navBar.setOrientation(LinearLayout.HORIZONTAL);
         navBar.setBackgroundColor(UiHelper.NAV_BG);
         navBar.setPadding(UiHelper.dp(this, 8), UiHelper.dp(this, 8),
                 UiHelper.dp(this, 8), UiHelper.dp(this, 10));
-        root.addView(navBar);
+        mainCol.addView(navBar);
 
-        rebuildNavBar();
-        setContentView(root);
+        rootHost.addView(mainCol, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        rebuildNav();
+        setContentView(rootHost);
     }
 
-    private void rebuildNavBar() {
+    private void rebuildNav() {
         navBar.removeAllViews();
         String[] labels = new String[]{
-                Lang.t("Tổng quan", "Home"),
-                Lang.t("Màn hình", "Screen"),
-                Lang.t("Tối ưu", "Tweaks"),
-                Lang.t("Hệ thống", "System")
+                Lang.t("🏠 Tổng quan", "🏠 Home"),
+                Lang.t("⚡ Tối ưu", "⚡ Tweaks"),
+                Lang.t("🧹 Dọn & App", "🧹 Clean"),
+                Lang.t("⚙️ Hệ thống", "⚙️ System")
         };
+        int[] colors = new int[]{UiHelper.CYAN, UiHelper.VIOLET, UiHelper.EMERALD, UiHelper.AMBER};
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
             TextView tab = new TextView(this);
             tab.setText(labels[i]);
-            tab.setTextSize(13f);
+            tab.setTextSize(12f);
             tab.setGravity(Gravity.CENTER);
             tab.setPadding(0, UiHelper.dp(this, 10), 0, UiHelper.dp(this, 10));
             boolean active = (i == currentTab);
             tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            tab.setTextColor(active ? UiHelper.ACCENT_BLUE : UiHelper.TEXT_MUTED);
+            tab.setTextColor(active ? colors[i] : UiHelper.TEXT_MUTED);
             if (active) {
                 tab.setBackground(UiHelper.roundRect(
-                        Color.argb(32, 59, 130, 246), 0, 0, UiHelper.dp(this, 12)));
+                        Color.argb(36, Color.red(colors[i]), Color.green(colors[i]), Color.blue(colors[i])),
+                        Color.argb(90, Color.red(colors[i]), Color.green(colors[i]), Color.blue(colors[i])),
+                        UiHelper.dp(this, 1), UiHelper.dp(this, 13)));
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = UiHelper.dp(this, 3);
             lp.rightMargin = UiHelper.dp(this, 3);
             tab.setLayoutParams(lp);
+            UiHelper.attachBounce(tab);
             tab.setOnClickListener(v -> switchTab(idx));
             navBar.addView(tab);
         }
     }
 
-    private void switchTab(int index) {
-        currentTab = index;
+    private void switchTab(int idx) {
+        currentTab = idx;
         stopTicker();
-        rebuildNavBar();
+        rebuildNav();
         refreshCurrentTab();
     }
 
     private void refreshCurrentTab() {
         contentHost.removeAllViews();
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(UiHelper.dp(this, 16), UiHelper.dp(this, 4),
-                UiHelper.dp(this, 16), UiHelper.dp(this, 24));
-        scroll.addView(body);
+                UiHelper.dp(this, 16), UiHelper.dp(this, 26));
+        sv.addView(body);
 
-        if (currentTab == 0) buildDashboardTab(body);
-        else if (currentTab == 1) buildScreenTab(body);
-        else if (currentTab == 2) buildTweaksTab(body);
+        if (currentTab == 0) buildHomeTab(body);
+        else if (currentTab == 1) buildTweaksTab(body);
+        else if (currentTab == 2) buildCleanTab(body);
         else buildSystemTab(body);
 
-        contentHost.addView(scroll);
+        contentHost.addView(sv);
+        UiHelper.animateIn(sv, 0);
     }
 
-    private void checkRootAsync() {
+    private void checkAuthAsync(boolean promptIfMissing) {
         new Thread(() -> {
-            boolean ok = RootShell.checkRoot(true);
-            if (ok) KernelProbe.probe(true);
-            uiHandler.post(() -> {
-                if (ok) {
-                    rootBadge.setText("ROOT");
-                    rootBadge.setTextColor(UiHelper.ACCENT_GREEN);
-                    rootBadge.setBackground(UiHelper.roundRect(
-                            Color.argb(38, 16, 185, 129),
-                            Color.argb(80, 16, 185, 129),
-                            UiHelper.dp(this, 1), UiHelper.dp(this, 99)));
-                } else {
-                    rootBadge.setText("NO ROOT");
-                    rootBadge.setTextColor(UiHelper.ACCENT_RED);
-                    rootBadge.setBackground(UiHelper.roundRect(
-                            Color.argb(38, 239, 68, 68),
-                            Color.argb(80, 239, 68, 68),
-                            UiHelper.dp(this, 1), UiHelper.dp(this, 99)));
+            boolean hasRoot = ShellBridge.checkRoot(true);
+            if (hasRoot || ShellBridge.isShizukuGranted()) {
+                KernelProbe.probe(true);
+            }
+            ui.post(() -> {
+                updateAuthBadge();
+                if (promptIfMissing && !promptedAuth && !ShellBridge.isAnyAvailable()) {
+                    promptedAuth = true;
+                    showPermissionDialog();
                 }
                 if (currentTab == 3) refreshCurrentTab();
             });
         }).start();
     }
 
-    private void stopTicker() {
-        if (statsTicker != null) {
-            uiHandler.removeCallbacks(statsTicker);
-            statsTicker = null;
+    private void updateAuthBadge() {
+        int m = ShellBridge.getActiveMode();
+        int col = (m == ShellBridge.MODE_ROOT) ? UiHelper.EMERALD
+                : (m == ShellBridge.MODE_SHIZUKU) ? UiHelper.CYAN : UiHelper.ROSE;
+        authBadge.setText(ShellBridge.getBackendLabel());
+        authBadge.setTextColor(col);
+        authBadge.setBackground(UiHelper.roundRect(
+                Color.argb(44, Color.red(col), Color.green(col), Color.blue(col)),
+                Color.argb(110, Color.red(col), Color.green(col), Color.blue(col)),
+                UiHelper.dp(this, 1), UiHelper.dp(this, 99)));
+    }
+
+    private void showPermissionDialog() {
+        if (isFinishing()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(Lang.t("🔐 Cần quyền Root hoặc Shizuku", "🔐 Root or Shizuku Required"))
+                .setMessage(Lang.t(
+                        "App chưa phát hiện quyền Root (KernelSU Next) hoặc Shizuku (ADB).\n\n" +
+                                "• Dùng Root: mở KernelSU Next và cấp quyền cho PTCtweaknote9 để chỉnh sâu kernel.\n" +
+                                "• Dùng Shizuku: bấm nút bên dưới để cấp quyền ADB không cần Root.",
+                        "No Root (KernelSU Next) or Shizuku (ADB) permission detected.\n\n" +
+                                "• Root: grant PTCtweaknote9 in KernelSU Next for full kernel tweaks.\n" +
+                                "• Shizuku: tap below to authorize ADB mode."))
+                .setPositiveButton(Lang.t("🔗 Bật Shizuku", "🔗 Enable Shizuku"), (d, w) -> requestShizukuFlow())
+                .setNeutralButton(Lang.t("👑 Thử lại Root", "👑 Retry Root"), (d, w) -> checkAuthAsync(false))
+                .setNegativeButton(Lang.t("Để sau", "Later"), null)
+                .show();
+    }
+
+    private void requestShizukuFlow() {
+        try {
+            if (ShellBridge.isShizukuBinderAlive()) {
+                if (ShellBridge.isShizukuGranted()) {
+                    toast(Lang.t("Shizuku đã sẵn sàng!", "Shizuku already granted!"));
+                } else {
+                    Shizuku.requestPermission(SHIZUKU_REQ_CODE);
+                }
+                return;
+            }
+            Intent launch = getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
+            if (launch != null) {
+                startActivity(launch);
+                toast(Lang.t("Hãy bật dịch vụ trong app Shizuku rồi quay lại.", "Start Shizuku service then come back."));
+            } else {
+                startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api")));
+            }
+        } catch (Throwable t) {
+            toast(Lang.t("Không mở được Shizuku.", "Could not open Shizuku."));
         }
     }
 
-    // ==================== TAB 0: DASHBOARD ====================
-    private void buildDashboardTab(LinearLayout body) {
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Trạng thái trực tiếp", "Live Telemetry")));
+    private void stopTicker() {
+        if (ticker != null) {
+            ui.removeCallbacks(ticker);
+            ticker = null;
+        }
+    }
 
-        LinearLayout gridCard = UiHelper.makeCard(this);
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        r2lp.topMargin = UiHelper.dp(this, 8);
-        row2.setLayoutParams(r2lp);
+    // ==================== TAB 0: HOME ====================
+    private void buildHomeTab(LinearLayout body) {
+        LinearLayout hero = UiHelper.makeHeroCard(this,
+                Color.parseColor("#132044"), Color.parseColor("#1F1240"), Color.parseColor("#3B82F6"));
+        TextView hTitle = UiHelper.makeTitle(this, TweakEngine.profileLabel(backup.getActiveProfile()));
+        hTitle.setTextSize(17.5f);
+        hero.addView(hTitle);
 
-        LinearLayout cpuTile = UiHelper.makeStatTile(this, Lang.t("Nhiệt CPU", "CPU Temp"), "--°C", UiHelper.ACCENT_AMBER);
-        LinearLayout batTile = UiHelper.makeStatTile(this, Lang.t("Pin & Nhiệt", "Battery"), "--%", UiHelper.ACCENT_GREEN);
-        LinearLayout ramTile = UiHelper.makeStatTile(this, "RAM (6GB)", "--", UiHelper.ACCENT_BLUE);
-        LinearLayout freqTile = UiHelper.makeStatTile(this, "A55 / M3 MHz", "--", UiHelper.ACCENT_PURPLE);
+        TextView hSub = UiHelper.makeBody(this, Lang.t(
+                "📊 " + backup.getEnabledTweakCount() + " tinh chỉnh đang bật • 💾 " + backup.getBackupCount()
+                        + " sao lưu gốc\n🔁 Tự áp khi khởi động: " + (backup.isApplyOnBoot() ? "BẬT" : "TẮT")
+                        + " • Backend: " + ShellBridge.getBackendLabel(),
+                "📊 " + backup.getEnabledTweakCount() + " active tweaks • 💾 " + backup.getBackupCount()
+                        + " backups\n🔁 Apply on boot: " + (backup.isApplyOnBoot() ? "ON" : "OFF")
+                        + " • Backend: " + ShellBridge.getBackendLabel()));
+        hSub.setPadding(0, UiHelper.dp(this, 6), 0, UiHelper.dp(this, 12));
+        hero.addView(hSub);
 
-        row1.addView(cpuTile, weightedLP(0, 4));
-        row1.addView(batTile, weightedLP(4, 0));
-        row2.addView(ramTile, weightedLP(0, 4));
-        row2.addView(freqTile, weightedLP(4, 0));
+        LinearLayout heroBtns = new LinearLayout(this);
+        heroBtns.setOrientation(LinearLayout.HORIZONTAL);
+        TextView quickEco = UiHelper.makeGradButton(this,
+                Lang.t("⚡ Cân bằng & Pin", "⚡ Balanced Eco"),
+                UiHelper.BLUE, UiHelper.VIOLET);
+        quickEco.setOnClickListener(v -> runBgToast(
+                () -> TweakEngine.applyProfile(this, backup, TweakEngine.PROFILE_BALANCED),
+                Lang.t("⚖️ Đã áp dụng Cân bằng & Pin!", "⚖️ Applied Balanced & Eco!")));
 
-        gridCard.addView(row1);
-        gridCard.addView(row2);
-        body.addView(gridCard);
+        TextView rev = UiHelper.makeOutlineButton(this, Lang.t("↩️ Hoàn tác", "↩️ Revert"), UiHelper.ROSE);
+        rev.setOnClickListener(v -> confirmRevertAll());
 
-        // Live updater
-        statsTicker = new Runnable() {
+        heroBtns.addView(quickEco, weightedLP(0, 5));
+        heroBtns.addView(rev, weightedLP(5, 0));
+        hero.addView(heroBtns);
+        body.addView(hero);
+
+        // Live Telemetry 2x2 Grid
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("📡 Thông số Note9 trực tiếp", "📡 Live Note9 Telemetry"), UiHelper.CYAN));
+        LinearLayout grid = UiHelper.makeCard(this);
+        LinearLayout r1 = new LinearLayout(this);
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setPadding(0, UiHelper.dp(this, 8), 0, 0);
+
+        LinearLayout cpuTile = UiHelper.makeStatTile(this, Lang.t("🌡️ Nhiệt CPU", "🌡️ CPU Temp"), "--°C", UiHelper.AMBER);
+        LinearLayout batTile = UiHelper.makeStatTile(this, Lang.t("🔋 Pin & Nhiệt", "🔋 Battery"), "--%", UiHelper.EMERALD);
+        LinearLayout ramTile = UiHelper.makeStatTile(this, "🧠 RAM (6GB)", "--", UiHelper.CYAN);
+        LinearLayout hzTile = UiHelper.makeStatTile(this, "⚡ A55 / M3 MHz", "--", UiHelper.VIOLET);
+
+        r1.addView(cpuTile, weightedLP(0, 4));
+        r1.addView(batTile, weightedLP(4, 0));
+        r2.addView(ramTile, weightedLP(0, 4));
+        r2.addView(hzTile, weightedLP(4, 0));
+        grid.addView(r1);
+        grid.addView(r2);
+        body.addView(grid);
+
+        ticker = new Runnable() {
             @Override
             public void run() {
                 if (currentTab != 0 || isFinishing()) return;
                 new Thread(() -> {
                     SystemMonitor.Snapshot s = SystemMonitor.collect(MainActivity.this);
-                    uiHandler.post(() -> {
+                    ui.post(() -> {
                         if (currentTab != 0 || isFinishing()) return;
                         ((TextView) cpuTile.getChildAt(0)).setText(
                                 s.cpuTempC > 0 ? String.format(Locale.US, "%.1f°C", s.cpuTempC) : "--°C");
@@ -282,413 +389,262 @@ public class MainActivity extends Activity {
                                 s.batteryPct + "% • " + String.format(Locale.US, "%.1f°C", s.batteryTempC));
                         ((TextView) ramTile.getChildAt(0)).setText(
                                 String.format(Locale.US, "%.1f / %.1fG", s.ramUsedMb / 1024f, s.ramTotalMb / 1024f));
-                        ((TextView) freqTile.getChildAt(0)).setText(
-                                s.littleFreqMhz + " / " + s.bigFreqMhz);
+                        ((TextView) hzTile.getChildAt(0)).setText(s.littleFreqMhz + " / " + s.bigFreqMhz);
                     });
                 }).start();
-                uiHandler.postDelayed(this, 3000L);
+                ui.postDelayed(this, 3000L);
             }
         };
-        uiHandler.post(statsTicker);
+        ui.post(ticker);
 
-        // Quick Controls (Green-tint focus!)
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Chống xanh màn & Tụt sáng nhiệt", "Green-Tint & Dimming Guard")));
-        LinearLayout quickCard = UiHelper.makeCard(this);
-
-        quickCard.addView(makeSwitchRow(
-                Lang.t("Khóa sáng chống hạ nhiệt", "Anti-Thermal Brightness Guard"),
-                BrightnessGuardService.isPausedLowBattery()
-                        ? Lang.t("Đang tạm dừng (Pin ≤ 5%)", "Paused (Battery ≤ 5%)")
-                        : Lang.t("Tự nhả khóa khi pin ≤ 5%", "Auto-releases when battery ≤ 5%"),
-                BrightnessGuardService.isRunning(),
-                checked -> {
-                    if (checked) {
-                        ensureWriteSettingsThenStartGuard();
-                    } else {
-                        BrightnessGuardService.stop(this);
-                    }
-                    uiHandler.postDelayed(this::refreshCurrentTab, 250);
-                }));
-
-        quickCard.addView(makeDivider());
-
-        quickCard.addView(makeSwitchRow(
-                Lang.t("Lớp phủ đen (Dimmer)", "Black Dimmer Overlay"),
-                Lang.t("Độ phủ hiện tại: " + backup.getDimmerAlphaPct() + "% (tối đa 85%)",
-                        "Current opacity: " + backup.getDimmerAlphaPct() + "% (max 85%)"),
-                DimmerOverlayService.isRunning(),
-                checked -> {
-                    if (checked) {
-                        ensureOverlayThenStartDimmer();
-                    } else {
-                        DimmerOverlayService.stop(this);
-                    }
-                    uiHandler.postDelayed(this::refreshCurrentTab, 250);
-                }));
-
-        body.addView(quickCard);
-
-        // Active Profile Card
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Cấu hình hiện tại", "Active Profile")));
-        LinearLayout profCard = UiHelper.makeCard(this);
-        profCard.addView(UiHelper.makeTitle(this, TweakEngine.profileLabel(backup.getActiveProfile())));
-        TextView pSub = UiHelper.makeBody(this, Lang.t(
-                "Đã bật " + backup.getEnabledTweakCount() + " tinh chỉnh • Sao lưu gốc: " + backup.getBackupCount()
-                        + " mục • Tự áp khi khởi động: " + (backup.isApplyOnBoot() ? "Bật" : "Tắt"),
-                backup.getEnabledTweakCount() + " tweaks active • " + backup.getBackupCount()
-                        + " backups • Apply on boot: " + (backup.isApplyOnBoot() ? "ON" : "OFF")));
-        pSub.setPadding(0, UiHelper.dp(this, 4), 0, UiHelper.dp(this, 12));
-        profCard.addView(pSub);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView applyBal = UiHelper.makeButton(this,
-                Lang.t("Áp dụng Cân bằng & Pin", "Apply Balanced Eco"),
-                UiHelper.ACCENT_BLUE, Color.WHITE);
-        applyBal.setOnClickListener(v -> runBgToast(
-                () -> TweakEngine.applyProfile(this, backup, TweakEngine.PROFILE_BALANCED),
-                Lang.t("Đã áp dụng Cân bằng & Pin!", "Applied Balanced & Battery!")));
-
-        TextView revertBtn = UiHelper.makeOutlineButton(this,
-                Lang.t("Hoàn tác mặc định", "Revert All"),
-                UiHelper.ACCENT_RED, UiHelper.ACCENT_RED);
-        revertBtn.setOnClickListener(v -> confirmRevertAll());
-
-        btnRow.addView(applyBal, weightedLP(0, 5));
-        btnRow.addView(revertBtn, weightedLP(5, 0));
-        profCard.addView(btnRow);
-        body.addView(profCard);
+        // Quick Tools
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("🚀 Thao tác nhanh", "🚀 Quick Actions"), UiHelper.EMERALD));
+        LinearLayout qCard = UiHelper.makeCard(this);
+        LinearLayout qRow = new LinearLayout(this);
+        TextView ramBtn = UiHelper.makeOutlineButton(this, Lang.t("🧹 Dọn RAM sâu", "🧹 Deep RAM"), UiHelper.CYAN);
+        ramBtn.setOnClickListener(v -> runBgMsg(CleanerEngine::cleanRamDeep));
+        TextView junkBtn = UiHelper.makeOutlineButton(this, Lang.t("🗑️ Dọn rác", "🗑️ Junk"), UiHelper.EMERALD);
+        junkBtn.setOnClickListener(v -> runBgMsg(CleanerEngine::cleanSystemJunk));
+        qRow.addView(ramBtn, weightedLP(0, 5));
+        qRow.addView(junkBtn, weightedLP(5, 0));
+        qCard.addView(qRow);
+        body.addView(qCard);
     }
 
-    // ==================== TAB 1: SCREEN (GREEN-TINT & ANTI-DIMMING) ====================
-    private void buildScreenTab(LinearLayout body) {
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Khóa sáng thủ công (Chống hạ nhiệt)", "Manual Brightness Lock")));
-        LinearLayout guardCard = UiHelper.makeCard(this);
-
-        guardCard.addView(makeSwitchRow(
-                Lang.t("Bật Khóa sáng Note9", "Enable Brightness Guard"),
-                Lang.t("Giữ nguyên độ sáng đã chọn dù máy nóng.",
-                        "Locks manual hardware brightness regardless of heat."),
-                BrightnessGuardService.isRunning(),
-                checked -> {
-                    if (checked) ensureWriteSettingsThenStartGuard();
-                    else BrightnessGuardService.stop(this);
-                    uiHandler.postDelayed(this::refreshCurrentTab, 250);
-                }));
-
-        guardCard.addView(makeDivider());
-
-        guardCard.addView(makeSwitchRow(
-                Lang.t("Tự nhả khóa khi pin ≤ 5%", "Auto-release at battery ≤ 5%"),
-                Lang.t("Khuyên bật để tránh sập nguồn khi pin yếu.",
-                        "Recommended to save battery when critically low."),
-                backup.isAutoReleaseAt5Pct(),
-                checked -> {
-                    backup.setAutoReleaseAt5Pct(checked);
-                    BrightnessGuardService.refresh(this);
-                }));
-
-        // Brightness target slider
-        int curTarget = backup.getGuardBrightness();
-        TextView bLabel = UiHelper.makeBody(this, Lang.t(
-                "Mức sáng phần cứng cố định: " + Math.round((curTarget / 255f) * 100f) + "% (" + curTarget + "/255)",
-                "Target hardware brightness: " + Math.round((curTarget / 255f) * 100f) + "% (" + curTarget + "/255)"));
-        bLabel.setPadding(0, UiHelper.dp(this, 10), 0, UiHelper.dp(this, 4));
-        guardCard.addView(bLabel);
-
-        SeekBar bSeek = new SeekBar(this);
-        bSeek.setMax(245); // 10..255
-        bSeek.setProgress(Math.max(0, curTarget - 10));
-        bSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int val = progress + 10;
-                bLabel.setText(Lang.t(
-                        "Mức sáng phần cứng cố định: " + Math.round((val / 255f) * 100f) + "% (" + val + "/255)",
-                        "Target hardware brightness: " + Math.round((val / 255f) * 100f) + "% (" + val + "/255)"));
-                if (fromUser) {
-                    backup.setGuardBrightness(val);
-                    BrightnessGuardService.refresh(MainActivity.this);
-                }
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        guardCard.addView(bSeek);
-
-        TextView sdhmsBtn = UiHelper.makeOutlineButton(this,
-                Lang.t("Mở trang Samsung SDHMS (Tắt Brightness Limit)", "Open Samsung SDHMS Thermal Limit"),
-                UiHelper.ACCENT_AMBER, UiHelper.ACCENT_AMBER);
-        LinearLayout.LayoutParams sdhmsLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        sdhmsLp.topMargin = UiHelper.dp(this, 12);
-        sdhmsBtn.setLayoutParams(sdhmsLp);
-        sdhmsBtn.setOnClickListener(v -> new Thread(() -> {
-            boolean ok = TweakEngine.openSdhmsThermalActivity();
-            uiHandler.post(() -> toast(ok
-                    ? Lang.t("Đã mở Thermal Limit — tắt mục Brightness Limit nhé.", "Opened Thermal Limit — toggle Brightness Limit off.")
-                    : Lang.t("Không mở được (cần Root hoặc ROM đã ẩn activity).", "Could not open (Root needed or activity hidden).")));
-        }).start());
-        guardCard.addView(sdhmsBtn);
-        body.addView(guardCard);
-
-        // Dimmer Overlay Card
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Lớp phủ đen chống xanh màn", "Black Dimmer Overlay")));
-        LinearLayout dimCard = UiHelper.makeCard(this);
-
-        dimCard.addView(makeSwitchRow(
-                Lang.t("Bật lớp phủ đen", "Enable Black Dimmer"),
-                Lang.t("Giữ sáng phần cứng cao + phủ đen dịu mắt ban đêm.",
-                        "Keep hardware brightness high + dim comfortably at night."),
-                DimmerOverlayService.isRunning(),
-                checked -> {
-                    if (checked) ensureOverlayThenStartDimmer();
-                    else DimmerOverlayService.stop(this);
-                    uiHandler.postDelayed(this::refreshCurrentTab, 250);
-                }));
-
-        int alphaPct = backup.getDimmerAlphaPct();
-        TextView dLabel = UiHelper.makeBody(this, Lang.t(
-                "Độ đậm lớp phủ đen: " + alphaPct + "% (giới hạn an toàn 85%)",
-                "Black overlay opacity: " + alphaPct + "% (safe cap 85%)"));
-        dLabel.setPadding(0, UiHelper.dp(this, 10), 0, UiHelper.dp(this, 4));
-        dimCard.addView(dLabel);
-
-        SeekBar dSeek = new SeekBar(this);
-        dSeek.setMax(85);
-        dSeek.setProgress(alphaPct);
-        dSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                dLabel.setText(Lang.t(
-                        "Độ đậm lớp phủ đen: " + progress + "% (giới hạn an toàn 85%)",
-                        "Black overlay opacity: " + progress + "% (safe cap 85%)"));
-                if (fromUser) {
-                    backup.setDimmerAlphaPct(progress);
-                    DimmerOverlayService.updateAlpha(MainActivity.this);
-                }
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        dimCard.addView(dSeek);
-
-        TextView qsHint = UiHelper.makeBody(this, Lang.t(
-                "Mẹo: Kéo thanh thông báo → Sửa nút để thêm 2 nút nhanh \"Lớp phủ đen\" và \"Khóa sáng Note9\".",
-                "Tip: Pull down Quick Settings → Edit to add \"Black Dimmer\" & \"Brightness Guard\" tiles."));
-        qsHint.setTextColor(UiHelper.TEXT_MUTED);
-        qsHint.setPadding(0, UiHelper.dp(this, 10), 0, 0);
-        dimCard.addView(qsHint);
-        body.addView(dimCard);
-    }
-
-    // ==================== TAB 2: TWEAKS ====================
+    // ==================== TAB 1: TWEAKS ====================
     private void buildTweaksTab(LinearLayout body) {
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Chọn nhanh cấu hình Note9", "Quick Profiles")));
-        LinearLayout profCard = UiHelper.makeCard(this);
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("🎭 Profile tối ưu Exynos 9810", "🎭 Exynos 9810 Profiles"), UiHelper.VIOLET));
+        LinearLayout pCard = UiHelper.makeCard(this);
         String active = backup.getActiveProfile();
+        addProfileBtn(pCard, TweakEngine.PROFILE_BALANCED,
+                Lang.t("⚖️ Cân bằng & Pin (Khuyên dùng)", "⚖️ Balanced & Eco (Recommended)"),
+                Lang.t("AZenith schedutil + KTweak zRAM 8GB + tắt rung thừa + chặn tự hạ sáng.",
+                        "AZenith schedutil + KTweak 8GB zRAM + smart haptics + anti-auto-dim."),
+                UiHelper.EMERALD, active);
+        addProfileBtn(pCard, TweakEngine.PROFILE_MAX_ECO,
+                Lang.t("🍃 Siêu tiết kiệm pin", "🍃 Max Eco Battery"),
+                Lang.t("Kiềm sâu M3 (~60%), GPU idle sâu, Deep Doze tối đa cả ngày.",
+                        "Stronger M3 cap (~60%), deep GPU idle & max standby savings."),
+                UiHelper.CYAN, active);
+        addProfileBtn(pCard, TweakEngine.PROFILE_GAME,
+                Lang.t("🔥 Encore Gaming (Mượt ổn định)", "🔥 Encore Gaming (Smooth)"),
+                Lang.t("Mở khóa M3 & Mali-G72, tắt GOS, schedutil phản hồi nhanh.",
+                        "Unlocks M3 & Mali-G72, disables GOS, fast schedutil ramp."),
+                UiHelper.ROSE, active);
+        body.addView(pCard);
 
-        addProfileButton(profCard, TweakEngine.PROFILE_BALANCED,
-                Lang.t("Cân bằng & Pin (Khuyên dùng)", "Balanced & Battery (Recommended)"),
-                Lang.t("Mát máy, pin trâu, lướt mạng xã hội mượt trên One UI 8.0.",
-                        "Cool, great standby, smooth social media on One UI 8.0."),
-                UiHelper.ACCENT_GREEN, active);
-        addProfileButton(profCard, TweakEngine.PROFILE_MAX_ECO,
-                Lang.t("Siêu tiết kiệm pin", "Max Eco Battery"),
-                Lang.t("Kiềm sâu nhân M3 (~62%), tối đa thời lượng pin cả ngày.",
-                        "Stronger M3 cap (~62%) for maximum all-day battery life."),
-                UiHelper.ACCENT_BLUE, active);
-        addProfileButton(profCard, TweakEngine.PROFILE_LIGHT_GAME,
-                Lang.t("Chơi game nhẹ (Cân bằng)", "Light Gaming (Balanced)"),
-                Lang.t("Mở khóa xung M3 & GPU Mali, vẫn giữ tối ưu RAM 6GB & mạng.",
-                        "Releases M3 & Mali GPU, keeps 6GB RAM & TCP tuning active."),
-                UiHelper.ACCENT_PURPLE, active);
-        body.addView(profCard);
+        // Deep SDHMS thermal limit button
+        TextView sdhmsBtn = UiHelper.makeOutlineButton(this,
+                Lang.t("🌡️ Mở menu ẩn Samsung SDHMS (Brightness Limit)", "🌡️ Open Samsung SDHMS Thermal Limit"),
+                UiHelper.AMBER);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.bottomMargin = UiHelper.dp(this, 12);
+        sdhmsBtn.setLayoutParams(slp);
+        sdhmsBtn.setOnClickListener(v -> new Thread(() -> {
+            boolean ok = TweakEngine.openSdhmsThermalMenu();
+            ui.post(() -> toast(ok
+                    ? Lang.t("Đã mở SDHMS — tắt Brightness Limit nhé!", "Opened SDHMS — turn off Brightness Limit!")
+                    : Lang.t("ROM đã ẩn activity này — bạn có thể dùng nút 'Vô hiệu hóa SDHMS' bên dưới.",
+                            "Activity hidden on this ROM — use 'Disable SDHMS' toggle below.")));
+        }).start());
+        body.addView(sdhmsBtn);
 
-        // Maintenance
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Bảo trì nhanh (1 chạm)", "Quick Maintenance")));
-        LinearLayout maintCard = UiHelper.makeCard(this);
-        LinearLayout mRow = new LinearLayout(this);
-        mRow.setOrientation(LinearLayout.HORIZONTAL);
-        TextView ramBtn = UiHelper.makeOutlineButton(this, Lang.t("Dọn RAM", "Trim RAM"), UiHelper.ACCENT_BLUE, UiHelper.ACCENT_BLUE);
-        ramBtn.setOnClickListener(v -> runBgMsg(TweakEngine::runRamClean));
-        TextView artBtn = UiHelper.makeOutlineButton(this, Lang.t("Tối ưu ART", "ART Opt"), UiHelper.ACCENT_GREEN, UiHelper.ACCENT_GREEN);
-        artBtn.setOnClickListener(v -> {
-            toast(Lang.t("Đang chạy bg-dexopt-job (chờ ~30-60s)...", "Running bg-dexopt-job (~30-60s)..."));
-            runBgMsg(TweakEngine::runArtSpeedProfile);
-        });
-        TextView trimBtn = UiHelper.makeOutlineButton(this, "TRIM", UiHelper.ACCENT_AMBER, UiHelper.ACCENT_AMBER);
-        trimBtn.setOnClickListener(v -> runBgMsg(TweakEngine::runFstrim));
-        mRow.addView(ramBtn, weightedLP(0, 4));
-        mRow.addView(artBtn, weightedLP(4, 4));
-        mRow.addView(trimBtn, weightedLP(4, 0));
-        maintCard.addView(mRow);
-        body.addView(maintCard);
-
-        // Individual tweaks
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Tinh chỉnh chi tiết (có sao lưu gốc)", "Individual Tweaks (Backed up)")));
+        // Individual tweak list
+        body.addView(UiHelper.makeSectionTitle(this,
+                Lang.t("🛠️ Tinh chỉnh chi tiết (có sao lưu gốc)", "🛠️ Detailed Tweaks (Backed up)"), UiHelper.CYAN));
         LinearLayout listCard = UiHelper.makeCard(this);
-        List<TweakEngine.TweakItem> tweaks = TweakEngine.getAllTweaks();
-        for (int i = 0; i < tweaks.size(); i++) {
-            final TweakEngine.TweakItem t = tweaks.get(i);
-            listCard.addView(makeSwitchRow(
-                    Lang.t(t.titleVi, t.titleEn),
-                    Lang.t(t.descVi, t.descEn),
+        List<TweakEngine.TweakItem> list = TweakEngine.getAllTweaks();
+        for (int i = 0; i < list.size(); i++) {
+            final TweakEngine.TweakItem t = list.get(i);
+            String title = t.emoji + " " + Lang.t(t.titleVi, t.titleEn) + (t.rootOnly ? "  [Root]" : "");
+            listCard.addView(makeSwitchRow(title, Lang.t(t.descVi, t.descEn),
                     backup.isTweakEnabled(t.id),
                     checked -> new Thread(() -> {
-                        boolean ok = TweakEngine.applySingle(this, backup, t.id, checked);
-                        uiHandler.post(() -> toast(ok
-                                ? Lang.t("Đã cập nhật: " + t.titleVi, "Updated: " + t.titleEn)
-                                : Lang.t("Cần quyền Root để chỉnh mục này.", "Root required for this tweak.")));
+                        boolean ok = TweakEngine.applySingle(backup, t.id, checked);
+                        ui.post(() -> toast(ok
+                                ? Lang.t("✅ Đã cập nhật: ", "✅ Updated: ") + Lang.t(t.titleVi, t.titleEn)
+                                : Lang.t("Cần quyền Root / Shizuku!", "Root / Shizuku required!")));
                     }).start()));
-            if (i < tweaks.size() - 1) listCard.addView(makeDivider());
+            if (i < list.size() - 1) listCard.addView(makeDivider());
         }
         body.addView(listCard);
     }
 
+    // ==================== TAB 2: CLEAN & APPS ====================
+    private void buildCleanTab(LinearLayout body) {
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("🧹 Dọn RAM sâu & Dọn rác hệ thống", "🧹 Deep RAM & System Junk"), UiHelper.EMERALD));
+        LinearLayout cCard = UiHelper.makeCard(this);
+        LinearLayout r1 = new LinearLayout(this);
+        TextView ramBtn = UiHelper.makeGradButton(this, Lang.t("🧹 Dọn RAM sâu", "🧹 Deep RAM"), UiHelper.BLUE, UiHelper.CYAN);
+        ramBtn.setOnClickListener(v -> runBgMsg(CleanerEngine::cleanRamDeep));
+        TextView junkBtn = UiHelper.makeGradButton(this, Lang.t("🗑️ Dọn rác HT", "🗑️ System Junk"), UiHelper.EMERALD, Color.parseColor("#0D9488"));
+        junkBtn.setOnClickListener(v -> runBgMsg(CleanerEngine::cleanSystemJunk));
+        r1.addView(ramBtn, weightedLP(0, 5));
+        r1.addView(junkBtn, weightedLP(5, 0));
+        cCard.addView(r1);
+
+        LinearLayout r2 = new LinearLayout(this);
+        r2.setPadding(0, UiHelper.dp(this, 8), 0, 0);
+        TextView artBtn = UiHelper.makeOutlineButton(this, Lang.t("⚡ Tối ưu ART", "⚡ ART Dexopt"), UiHelper.VIOLET);
+        artBtn.setOnClickListener(v -> {
+            toast(Lang.t("Đang biên dịch ART (~30-60s)...", "Running bg-dexopt-job (~30-60s)..."));
+            runBgMsg(CleanerEngine::runArtOptimize);
+        });
+        TextView trimBtn = UiHelper.makeOutlineButton(this, Lang.t("💾 TRIM UFS", "💾 UFS TRIM"), UiHelper.AMBER);
+        trimBtn.setOnClickListener(v -> runBgMsg(CleanerEngine::runFstrim));
+        r2.addView(artBtn, weightedLP(0, 5));
+        r2.addView(trimBtn, weightedLP(5, 0));
+        cCard.addView(r2);
+        body.addView(cCard);
+
+        // Background Freeze
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("🧊 Đóng băng app chạy ngầm", "🧊 Freeze Background Apps"), UiHelper.CYAN));
+        LinearLayout fCard = UiHelper.makeCard(this);
+        Set<String> frozen = backup.getFrozenPackages();
+        for (int i = 0; i < AppManager.BG_DRAINERS.size(); i++) {
+            final AppManager.AppEntry e = AppManager.BG_DRAINERS.get(i);
+            fCard.addView(makeSwitchRow("🧊 " + e.label, Lang.t(e.noteVi, e.noteEn) + " • " + e.pkg,
+                    frozen.contains(e.pkg),
+                    checked -> new Thread(() -> {
+                        boolean ok = AppManager.setFrozen(backup, e.pkg, checked);
+                        ui.post(() -> toast(ok
+                                ? (checked ? Lang.t("🧊 Đã đóng băng ", "🧊 Frozen ") : Lang.t("☀️ Đã mở lại ", "☀️ Unfrozen ")) + e.label
+                                : Lang.t("Cần quyền Root / Shizuku!", "Root / Shizuku required!")));
+                    }).start()));
+            if (i < AppManager.BG_DRAINERS.size() - 1) fCard.addView(makeDivider());
+        }
+        body.addView(fCard);
+
+        // Bloatware
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("🧼 Tắt / Xóa Bloatware Samsung", "🧼 Disable / Remove Bloatware"), UiHelper.ROSE));
+        LinearLayout bCard = UiHelper.makeCard(this);
+        Set<String> disabled = backup.getDisabledPackages();
+        for (int i = 0; i < AppManager.BLOAT_LIST.size(); i++) {
+            final AppManager.AppEntry e = AppManager.BLOAT_LIST.get(i);
+            bCard.addView(makeSwitchRow("📦 " + e.label, Lang.t(e.noteVi, e.noteEn) + " • " + e.pkg,
+                    disabled.contains(e.pkg),
+                    checked -> new Thread(() -> {
+                        boolean ok = AppManager.setDisabled(backup, e.pkg, checked);
+                        ui.post(() -> toast(ok
+                                ? (checked ? Lang.t("Đã tắt ", "Disabled ") : Lang.t("Đã bật ", "Enabled ")) + e.label
+                                : Lang.t("Không có app hoặc thiếu quyền.", "App not found or permission missing.")));
+                    }).start()));
+            if (i < AppManager.BLOAT_LIST.size() - 1) bCard.addView(makeDivider());
+        }
+        body.addView(bCard);
+    }
+
     // ==================== TAB 3: SYSTEM ====================
     private void buildSystemTab(LinearLayout body) {
-        // Kernel Self-Probe
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Tự dò Kernel Exynos 9810", "Exynos 9810 Kernel Probe")));
-        LinearLayout probeCard = UiHelper.makeCard(this);
-        KernelProbe.ProbeInfo info = KernelProbe.probe(false);
-        String probeText =
-                "Kernel: " + (info.kernelVersion.isEmpty() ? "(chưa dò / run probe)" : info.kernelVersion) + "\n" +
-                        "Model: " + info.model + " (" + info.device + ") • Android " + info.androidVersion + "\n" +
-                        "CPU Little: " + info.littlePolicy + " [" + info.littleGovs + "]\n" +
-                        "CPU Big M3: " + info.bigPolicy + " [" + info.bigGovs + "]\n" +
-                        "GPU Mali: " + info.gpuNode + (info.gpuPowerPolicy.isEmpty() ? "" : " (power_policy OK)") + "\n" +
-                        "Backlight: " + (info.backlightPath.isEmpty() ? "N/A" : info.backlightPath + " (max " + info.backlightMax + ")") + "\n" +
-                        "zRAM: " + info.zramSizeMb + " • TCP: " + info.tcpCurrent + " [" + info.tcpAvailable + "]\n" +
-                        "SDHMS: " + (info.hasSdhms ? "Detected" : "Missing") +
-                        (info.hasSdhmsActivity ? " (ThermalLimit OK)" : "");
-        TextView pView = UiHelper.makeBody(this, probeText);
-        pView.setTypeface(Typeface.MONOSPACE);
-        pView.setTextSize(11.5f);
-        probeCard.addView(pView);
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("🔬 Kernel DS-ACK 4.9.337 (Tự dò)", "🔬 DS-ACK 4.9.337 Kernel Probe"), UiHelper.AMBER));
+        LinearLayout pCard = UiHelper.makeCard(this);
+        KernelProbe.ProbeInfo info = KernelProbe.getCached();
+        String txt = "Kernel: " + (info.kernelVersion.isEmpty() ? "(bấm Quét lại / tap Probe)" : info.kernelVersion) + "\n"
+                + "Model: " + info.model + " (" + info.device + ") • Android " + info.androidVersion + "\n"
+                + "CPU A55: " + info.littlePolicy + " [" + info.littleGovs + "]\n"
+                + "CPU M3: " + info.bigPolicy + " [" + info.bigGovs + "]\n"
+                + "schedutil rate_limit: " + (info.hasSchedutilRate ? "✅ OK" : "—") + "\n"
+                + "GPU Mali: " + info.gpuNode + (info.gpuPowerPolicy.isEmpty() ? "" : " (power_policy ✅)") + "\n"
+                + "zRAM: " + info.zramSizeMb + " • TCP: " + info.tcpCurrent + " [" + info.tcpAvailable + "]\n"
+                + "SDHMS: " + (info.hasSdhms ? "✅ Detected" : "Missing");
+        TextView tv = UiHelper.makeBody(this, txt);
+        tv.setTypeface(Typeface.MONOSPACE);
+        tv.setTextSize(11f);
+        pCard.addView(tv);
 
-        TextView reProbeBtn = UiHelper.makeOutlineButton(this, Lang.t("Quét lại Kernel", "Re-probe Kernel"),
-                UiHelper.ACCENT_BLUE, UiHelper.ACCENT_BLUE);
-        LinearLayout.LayoutParams rpLp = new LinearLayout.LayoutParams(
+        TextView reBtn = UiHelper.makeOutlineButton(this, Lang.t("🔄 Quét lại Kernel", "🔄 Re-probe Kernel"), UiHelper.CYAN);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rpLp.topMargin = UiHelper.dp(this, 10);
-        reProbeBtn.setLayoutParams(rpLp);
-        reProbeBtn.setOnClickListener(v -> runBgToast(() -> {
-            RootShell.checkRoot(true);
+        rlp.topMargin = UiHelper.dp(this, 10);
+        reBtn.setLayoutParams(rlp);
+        reBtn.setOnClickListener(v -> runBgToast(() -> {
+            ShellBridge.checkRoot(true);
             KernelProbe.probe(true);
-        }, Lang.t("Đã quét lại thông số kernel!", "Kernel re-probed!")));
-        probeCard.addView(reProbeBtn);
-        body.addView(probeCard);
+        }, Lang.t("✅ Đã quét lại kernel!", "✅ Kernel re-probed!")));
+        pCard.addView(reBtn);
+        body.addView(pCard);
 
-        // Safe Debloat
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Tắt app nền an toàn (có hoàn tác)", "Safe Debloat (Reversible)")));
-        LinearLayout debCard = UiHelper.makeCard(this);
-        Set<String> disabled = backup.getDisabledPackages();
-        for (int i = 0; i < TweakEngine.SAFE_DEBLOAT_LIST.length; i++) {
-            final String pkg = TweakEngine.SAFE_DEBLOAT_LIST[i][0];
-            final String label = TweakEngine.SAFE_DEBLOAT_LIST[i][1];
-            debCard.addView(makeSwitchRow(
-                    label,
-                    pkg,
-                    disabled.contains(pkg),
-                    checked -> new Thread(() -> {
-                        boolean ok = TweakEngine.togglePackageDisabled(backup, pkg, checked);
-                        uiHandler.post(() -> toast(ok
-                                ? (checked ? Lang.t("Đã tắt ", "Disabled ") : Lang.t("Đã bật lại ", "Enabled ")) + label
-                                : Lang.t("Không thực hiện được (cần Root hoặc app không có).", "Failed (Root needed or package missing).")));
-                    }).start()));
-            if (i < TweakEngine.SAFE_DEBLOAT_LIST.length - 1) debCard.addView(makeDivider());
-        }
-        body.addView(debCard);
-
-        // Boot & Backup & Revert
-        body.addView(UiHelper.makeSectionTitle(this, Lang.t("Khởi động & Hoàn tác mặc định", "Boot & Restore Defaults")));
-        LinearLayout setCard = UiHelper.makeCard(this);
-        setCard.addView(makeSwitchRow(
-                Lang.t("Tự áp lại cấu hình khi khởi động", "Apply profile on boot"),
-                Lang.t("Tự bật lại profile & Khóa sáng/Lớp phủ sau khi reboot.",
-                        "Auto-restores profile & guards after reboot."),
+        body.addView(UiHelper.makeSectionTitle(this, Lang.t("⚙️ Thiết lập & Hoàn tác an toàn", "⚙️ Settings & Safe Revert"), UiHelper.VIOLET));
+        LinearLayout sCard = UiHelper.makeCard(this);
+        sCard.addView(makeSwitchRow(
+                Lang.t("🔁 Tự áp cấu hình khi khởi động", "🔁 Apply profile on boot"),
+                Lang.t("Tự bật lại profile & tinh chỉnh mỗi khi khởi động lại máy.",
+                        "Automatically re-applies active profile after reboot."),
                 backup.isApplyOnBoot(),
                 checked -> backup.setApplyOnBoot(checked)));
 
-        TextView revertAll = UiHelper.makeButton(this,
-                Lang.t("Hoàn tác về mặc định (" + backup.getBackupCount() + " mục sao lưu)",
-                        "Revert All to Default (" + backup.getBackupCount() + " backups)"),
-                UiHelper.ACCENT_RED, Color.WHITE);
-        LinearLayout.LayoutParams rvLp = new LinearLayout.LayoutParams(
+        TextView revAll = UiHelper.makeGradButton(this,
+                Lang.t("↩️ Hoàn tác mặc định (" + backup.getBackupCount() + " sao lưu)",
+                        "↩️ Revert All (" + backup.getBackupCount() + " backups)"),
+                Color.parseColor("#E11D48"), Color.parseColor("#9F1239"));
+        LinearLayout.LayoutParams rvlp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        rvLp.topMargin = UiHelper.dp(this, 12);
-        revertAll.setLayoutParams(rvLp);
-        revertAll.setOnClickListener(v -> confirmRevertAll());
-        setCard.addView(revertAll);
+        rvlp.topMargin = UiHelper.dp(this, 12);
+        revAll.setLayoutParams(rvlp);
+        revAll.setOnClickListener(v -> confirmRevertAll());
+        sCard.addView(revAll);
 
-        TextView logBtn = UiHelper.makeOutlineButton(this,
-                Lang.t("Xem nhật ký lệnh Root", "View Root Log"),
-                UiHelper.TEXT_SECONDARY, UiHelper.TEXT_PRIMARY);
-        LinearLayout.LayoutParams lgLp = new LinearLayout.LayoutParams(
+        TextView logBtn = UiHelper.makeOutlineButton(this, Lang.t("📜 Xem nhật ký lệnh Root/Shizuku", "📜 View Command Log"), UiHelper.TEXT_SUB);
+        LinearLayout.LayoutParams lglp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lgLp.topMargin = UiHelper.dp(this, 8);
-        logBtn.setLayoutParams(lgLp);
+        lglp.topMargin = UiHelper.dp(this, 8);
+        logBtn.setLayoutParams(lglp);
         logBtn.setOnClickListener(v -> showLogsDialog());
-        setCard.addView(logBtn);
-        body.addView(setCard);
+        sCard.addView(logBtn);
+        body.addView(sCard);
     }
 
     // ==================== HELPERS ====================
-    private void addProfileButton(LinearLayout parent, String id, String title, String desc, int color, String active) {
-        boolean isActive = id.equals(active);
+    private void addProfileBtn(LinearLayout parent, String id, String title, String desc, int color, String active) {
+        boolean isOn = id.equals(active);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(UiHelper.dp(this, 14), UiHelper.dp(this, 12), UiHelper.dp(this, 14), UiHelper.dp(this, 12));
-        box.setBackground(UiHelper.roundRect(
-                isActive ? Color.argb(40, Color.red(color), Color.green(color), Color.blue(color)) : Color.parseColor("#181C26"),
-                isActive ? color : UiHelper.CARD_BORDER,
-                UiHelper.dp(this, isActive ? 2 : 1),
-                UiHelper.dp(this, 14)));
+        int bg = isOn ? Color.argb(46, Color.red(color), Color.green(color), Color.blue(color)) : UiHelper.CARD_ALT;
+        box.setBackground(UiHelper.roundRect(bg, isOn ? color : UiHelper.BORDER, UiHelper.dp(this, isOn ? 2 : 1), UiHelper.dp(this, 15)));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = UiHelper.dp(this, 8);
         box.setLayoutParams(lp);
-
-        TextView t = UiHelper.makeTitle(this, title + (isActive ? "  ✓" : ""));
-        t.setTextColor(isActive ? color : UiHelper.TEXT_PRIMARY);
+        TextView t = UiHelper.makeTitle(this, title + (isOn ? "  ✓" : ""));
+        t.setTextColor(isOn ? color : UiHelper.TEXT_MAIN);
         box.addView(t);
         box.addView(UiHelper.makeBody(this, desc));
-        UiHelper.attachPressFeedback(box);
+        UiHelper.attachBounce(box);
         box.setOnClickListener(v -> runBgToast(
                 () -> TweakEngine.applyProfile(this, backup, id),
-                Lang.t("Đã áp dụng: " + title, "Applied: " + title)));
+                Lang.t("✅ Đã áp dụng: ", "✅ Applied: ") + title));
         parent.addView(box);
     }
 
-    private LinearLayout makeSwitchRow(String title, String subtitle, boolean checked, OnToggle listener) {
+    private LinearLayout makeSwitchRow(String title, String sub, boolean checked, OnToggle cb) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, UiHelper.dp(this, 6), 0, UiHelper.dp(this, 6));
 
-        LinearLayout textCol = new LinearLayout(this);
-        textCol.setOrientation(LinearLayout.VERTICAL);
-        textCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        textCol.setPadding(0, 0, UiHelper.dp(this, 10), 0);
+        LinearLayout tc = new LinearLayout(this);
+        tc.setOrientation(LinearLayout.VERTICAL);
+        tc.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        tc.setPadding(0, 0, UiHelper.dp(this, 10), 0);
 
         TextView tv = UiHelper.makeTitle(this, title);
-        tv.setTextSize(14.5f);
-        textCol.addView(tv);
-        textCol.addView(UiHelper.makeBody(this, subtitle));
+        tv.setTextSize(14f);
+        tc.addView(tv);
+        tc.addView(UiHelper.makeBody(this, sub));
 
         Switch sw = new Switch(this);
         sw.setChecked(checked);
-        sw.setOnCheckedChangeListener((btn, isChecked) -> listener.onToggle(isChecked));
-
-        row.addView(textCol);
+        sw.setOnCheckedChangeListener((b, c) -> cb.onToggle(c));
+        row.addView(tc);
         row.addView(sw);
         return row;
     }
 
     private View makeDivider() {
         View v = new View(this);
-        v.setBackgroundColor(UiHelper.CARD_BORDER);
+        v.setBackgroundColor(UiHelper.BORDER);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, UiHelper.dp(this, 1));
         lp.topMargin = UiHelper.dp(this, 6);
@@ -697,80 +653,55 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    private LinearLayout.LayoutParams weightedLP(int leftDp, int rightDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = UiHelper.dp(this, leftDp);
-        lp.rightMargin = UiHelper.dp(this, rightDp);
+    private LinearLayout.LayoutParams weightedLP(int l, int r) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = UiHelper.dp(this, l);
+        lp.rightMargin = UiHelper.dp(this, r);
         return lp;
-    }
-
-    private void ensureWriteSettingsThenStartGuard() {
-        if (!Settings.System.canWrite(this) && !RootShell.isRootAvailable()) {
-            toast(Lang.t("Hãy cấp quyền sửa cài đặt hệ thống cho app.", "Grant Modify System Settings permission."));
-            Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(i);
-            return;
-        }
-        BrightnessGuardService.start(this);
-    }
-
-    private void ensureOverlayThenStartDimmer() {
-        if (!Settings.canDrawOverlays(this)) {
-            toast(Lang.t("Hãy cấp quyền hiển thị trên ứng dụng khác.", "Grant Display over other apps permission."));
-            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName()));
-            startActivity(i);
-            return;
-        }
-        DimmerOverlayService.start(this);
     }
 
     private void confirmRevertAll() {
         new AlertDialog.Builder(this)
-                .setTitle(Lang.t("Hoàn tác về mặc định?", "Revert everything to default?"))
+                .setTitle(Lang.t("↩️ Hoàn tác toàn bộ về mặc định?", "↩️ Revert everything to default?"))
                 .setMessage(Lang.t(
-                        "App sẽ khôi phục toàn bộ thông số đã sao lưu, bật lại các app nền đã tắt, dừng Khóa sáng & Lớp phủ đen.",
-                        "This restores all backed-up values, re-enables disabled apps, and stops Brightness Guard & Black Dimmer."))
+                        "Khôi phục mọi thông số gốc đã sao lưu, bật lại SDHMS/GOS, mở đóng băng và bật lại bloatware đã tắt.",
+                        "Restores all backed-up values, re-enables SDHMS/GOS, unfreezes apps, and restores disabled bloatware."))
                 .setPositiveButton(Lang.t("Hoàn tác ngay", "Revert Now"), (d, w) -> runBgToast(
-                        () -> TweakEngine.revertAll(this, backup),
-                        Lang.t("Đã hoàn tác toàn bộ về mặc định!", "Reverted all settings to default!")))
+                        () -> TweakEngine.revertAll(backup),
+                        Lang.t("✅ Đã hoàn tác toàn bộ!", "✅ Everything reverted!")))
                 .setNegativeButton(Lang.t("Hủy", "Cancel"), null)
                 .show();
     }
 
     private void showLogsDialog() {
-        List<String> logs = RootShell.getLogs();
+        List<String> logs = ShellBridge.getLogs();
         StringBuilder sb = new StringBuilder();
-        for (int i = Math.max(0, logs.size() - 60); i < logs.size(); i++) {
-            sb.append(logs.get(i)).append("\n");
-        }
-        if (sb.length() == 0) sb.append(Lang.t("(Chưa có log lệnh nào)", "(No command logs yet)"));
+        for (int i = Math.max(0, logs.size() - 60); i < logs.size(); i++) sb.append(logs.get(i)).append('\n');
+        if (sb.length() == 0) sb.append(Lang.t("(Chưa có log lệnh nào)", "(No logs yet)"));
         new AlertDialog.Builder(this)
-                .setTitle(Lang.t("Nhật ký Root", "Root Command Log"))
+                .setTitle(Lang.t("📜 Nhật ký lệnh", "📜 Command Log"))
                 .setMessage(sb.toString())
                 .setPositiveButton(Lang.t("Đóng", "Close"), null)
-                .setNeutralButton(Lang.t("Xóa log", "Clear"), (d, w) -> RootShell.clearLogs())
+                .setNeutralButton(Lang.t("Xóa log", "Clear"), (d, w) -> ShellBridge.clearLogs())
                 .show();
     }
 
-    private void runBgToast(Runnable work, String doneMsg) {
+    private void runBgToast(Runnable work, String msg) {
         new Thread(() -> {
             work.run();
-            uiHandler.post(() -> {
-                toast(doneMsg);
+            ui.post(() -> {
+                toast(msg);
                 refreshCurrentTab();
             });
         }).start();
     }
 
-    private interface MsgSupplier { String get(); }
+    private interface MsgWork { String run(); }
 
-    private void runBgMsg(MsgSupplier work) {
+    private void runBgMsg(MsgWork work) {
         new Thread(() -> {
-            String msg = work.get();
-            uiHandler.post(() -> toast(msg));
+            String msg = work.run();
+            ui.post(() -> toast(msg));
         }).start();
     }
 
@@ -778,7 +709,5 @@ public class MainActivity extends Activity {
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
-    private interface OnToggle {
-        void onToggle(boolean checked);
-    }
+    private interface OnToggle { void onToggle(boolean checked); }
 }

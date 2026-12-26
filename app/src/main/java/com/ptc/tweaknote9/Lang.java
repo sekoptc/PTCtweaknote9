@@ -13,10 +13,6 @@ public final class Lang {
         code = "en".equalsIgnoreCase(langCode) ? "en" : "vi";
     }
 
-    public static String getCode() {
-        return code;
-    }
-
     public static boolean isEn() {
         return "en".equals(code);
     }

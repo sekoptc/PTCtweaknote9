@@ -5,27 +5,28 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.BatteryManager;
-import android.provider.Settings;
+import android.os.Environment;
+import android.os.StatFs;
 
 import java.io.BufferedReader;
 import java.io.FileReader;
 
 /**
- * Lightweight live telemetry reader for Galaxy Note9 (RAM, battery, CPU temp, freqs, brightness).
+ * Live telemetry reader for Note9 (CPU temp, battery, 6GB RAM, storage, A55/M3 MHz).
  */
 public final class SystemMonitor {
 
     public static final class Snapshot {
         public int batteryPct = 0;
         public float batteryTempC = 0f;
-        public boolean charging = false;
         public float cpuTempC = 0f;
         public int ramUsedMb = 0;
         public int ramTotalMb = 0;
+        public int ramAvailMb = 0;
+        public int storageUsedGb = 0;
+        public int storageTotalGb = 0;
         public int littleFreqMhz = 0;
         public int bigFreqMhz = 0;
-        public int currentBrightness = 0;
-        public boolean autoBrightness = false;
     }
 
     private SystemMonitor() {}
@@ -33,51 +34,44 @@ public final class SystemMonitor {
     public static Snapshot collect(Context ctx) {
         Snapshot s = new Snapshot();
 
-        // Battery
         try {
             Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             if (bat != null) {
-                int level = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                int scale = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-                if (level >= 0 && scale > 0) s.batteryPct = (level * 100) / scale;
+                int lv = bat.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int sc = bat.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                if (lv >= 0 && sc > 0) s.batteryPct = (lv * 100) / sc;
                 s.batteryTempC = bat.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f;
-                int status = bat.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-                s.charging = (status == BatteryManager.BATTERY_STATUS_CHARGING
-                        || status == BatteryManager.BATTERY_STATUS_FULL);
             }
         } catch (Throwable ignored) {}
 
-        // RAM
         try {
             ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
             if (am != null) {
                 ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
                 am.getMemoryInfo(mi);
                 s.ramTotalMb = (int) (mi.totalMem / (1024L * 1024L));
-                s.ramUsedMb = (int) ((mi.totalMem - mi.availMem) / (1024L * 1024L));
+                s.ramAvailMb = (int) (mi.availMem / (1024L * 1024L));
+                s.ramUsedMb = s.ramTotalMb - s.ramAvailMb;
             }
         } catch (Throwable ignored) {}
 
-        // Current system brightness
         try {
-            s.currentBrightness = Settings.System.getInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
-            int mode = Settings.System.getInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
-            s.autoBrightness = (mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
+            StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
+            long total = sf.getTotalBytes();
+            long avail = sf.getAvailableBytes();
+            s.storageTotalGb = (int) (total / (1024L * 1024L * 1024L));
+            s.storageUsedGb = (int) ((total - avail) / (1024L * 1024L * 1024L));
         } catch (Throwable ignored) {}
 
-        // CPU freqs & temp (direct read first, fallback to root if SELinux denies)
         s.littleFreqMhz = readFreqMhz("/sys/devices/system/cpu/cpufreq/policy0/scaling_cur_freq");
         s.bigFreqMhz = readFreqMhz("/sys/devices/system/cpu/cpufreq/policy4/scaling_cur_freq");
         s.cpuTempC = readCpuTemp();
-
         return s;
     }
 
     private static int readFreqMhz(String path) {
         String raw = readFirstLine(path);
-        if (raw.isEmpty() && RootShell.isRootAvailable()) {
-            raw = RootShell.readFile(path);
-        }
+        if (raw.isEmpty() && ShellBridge.isAnyAvailable()) raw = ShellBridge.readFile(path);
         try {
             return raw.isEmpty() ? 0 : Integer.parseInt(raw.trim()) / 1000;
         } catch (NumberFormatException e) {
@@ -89,15 +83,12 @@ public final class SystemMonitor {
         for (int i = 0; i < 6; i++) {
             String type = readFirstLine("/sys/class/thermal/thermal_zone" + i + "/type").toLowerCase();
             if (type.contains("big") || type.contains("cpu") || type.contains("soc") || type.contains("m3")) {
-                String t = readFirstLine("/sys/class/thermal/thermal_zone" + i + "/temp");
-                float val = parseTemp(t);
-                if (val > 15f && val < 110f) return val;
+                float v = parseTemp(readFirstLine("/sys/class/thermal/thermal_zone" + i + "/temp"));
+                if (v > 15f && v < 110f) return v;
             }
         }
-        // fallback zone 0
         float z0 = parseTemp(readFirstLine("/sys/class/thermal/thermal_zone0/temp"));
-        if (z0 > 15f && z0 < 110f) return z0;
-        return 0f;
+        return (z0 > 15f && z0 < 110f) ? z0 : 0f;
     }
 
     private static float parseTemp(String raw) {
@@ -114,8 +105,8 @@ public final class SystemMonitor {
 
     private static String readFirstLine(String path) {
         try (BufferedReader br = new BufferedReader(new FileReader(path))) {
-            String line = br.readLine();
-            return line == null ? "" : line.trim();
+            String l = br.readLine();
+            return l == null ? "" : l.trim();
         } catch (Throwable t) {
             return "";
         }
