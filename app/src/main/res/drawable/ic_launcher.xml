@@ -1,0 +1,106 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Deep cosmic violet background -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="108"
+                android:endY="108"
+                android:type="linear">
+                <item android:color="#0C081B" android:offset="0" />
+                <item android:color="#1E1140" android:offset="0.5" />
+                <item android:color="#0F172A" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Soft neon glow halo behind Note9 body -->
+    <path
+        android:fillColor="#A78BFA"
+        android:fillAlpha="0.18"
+        android:pathData="M31,14 L77,14 C82,14 85,17 85,22 L85,86 C85,91 82,94 77,94 L31,94 C26,94 23,91 23,86 L23,22 C23,17 26,14 31,14 Z" />
+
+    <!-- Lavender Purple Galaxy Note9 rear glass body -->
+    <path
+        android:strokeWidth="1.6"
+        android:strokeColor="#E9D5FF"
+        android:pathData="M34,17 L74,17 C78,17 81,20 81,24 L81,84 C81,88 78,91 74,91 L34,91 C30,91 27,88 27,84 L27,24 C27,20 30,17 34,17 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="27"
+                android:startY="17"
+                android:endX="81"
+                android:endY="91"
+                android:type="linear">
+                <item android:color="#C4B5FD" android:offset="0" />
+                <item android:color="#9B7EDE" android:offset="0.45" />
+                <item android:color="#6D4EC9" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Iconic Note9 horizontal dual-camera housing -->
+    <path
+        android:fillColor="#11131C"
+        android:strokeWidth="0.9"
+        android:strokeColor="#DDD6FE"
+        android:pathData="M35,24 L73,24 C75,24 76.5,25.5 76.5,27.5 L76.5,34.5 C76.5,36.5 75,38 73,38 L35,38 C33,38 31.5,36.5 31.5,34.5 L31.5,27.5 C31.5,25.5 33,24 35,24 Z" />
+
+    <!-- Left camera lens -->
+    <path android:fillColor="#1E293B" android:pathData="M39,31m-4.2,0a4.2,4.2 0 1,0 8.4,0a4.2,4.2 0 1,0 -8.4,0" />
+    <path android:fillColor="#38BDF8" android:fillAlpha="0.65" android:pathData="M39,31m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+
+    <!-- Right camera lens -->
+    <path android:fillColor="#1E293B" android:pathData="M50,31m-4.2,0a4.2,4.2 0 1,0 8.4,0a4.2,4.2 0 1,0 -8.4,0" />
+    <path android:fillColor="#818CF8" android:fillAlpha="0.7" android:pathData="M50,31m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+
+    <!-- LED flash + heart rate sensor -->
+    <path android:fillColor="#FDE68A" android:pathData="M61,31m-2,0a2,2 0 1,0 4,0a2,2 0 1,0 -4,0" />
+    <path android:fillColor="#334155" android:pathData="M68,28.5 L72,28.5 L72,33.5 L68,33.5 Z" />
+
+    <!-- Iconic centered Note9 fingerprint sensor below camera -->
+    <path
+        android:fillColor="#5B3FA8"
+        android:strokeWidth="1.2"
+        android:strokeColor="#EDE9FE"
+        android:pathData="M48,41 L60,41 C61.6,41 63,42.3 63,44 L63,45 C63,46.7 61.6,48 60,48 L48,48 C46.4,48 45,46.7 45,45 L45,44 C45,42.3 46.4,41 48,41 Z" />
+
+    <!-- Bold clean "PTC" emblem across back glass -->
+    <!-- P -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#FFFFFF"
+        android:pathData="M35,72 L35,58 L41,58 C44,58 44,64.5 41,64.5 L35,64.5" />
+    <!-- T -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#67E8F9"
+        android:pathData="M48,58 L58,58 M53,58 L53,72" />
+    <!-- C -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeWidth="3.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#FFFFFF"
+        android:pathData="M71,60.5 C69.5,58.3 66.5,57.8 64.2,59.5 C61.8,61.5 61.8,68.5 64.2,70.5 C66.5,72.2 69.5,71.7 71,69.5" />
+
+    <!-- Subtle Lavender S Pen accent bar on right edge -->
+    <path
+        android:fillColor="#F5D0FE"
+        android:fillAlpha="0.9"
+        android:pathData="M83,46 L86,46 L86,80 L83,80 Z" />
+</vector>
